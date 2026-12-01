@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>インターンES管理</title>
+  <title>就活タスク管理</title>
   <style>
     :root {
       color-scheme: light;
@@ -287,15 +287,26 @@
         grid-column: 1 / -1;
       }
     }
-  </style>
+   .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-width:760px;margin:0 auto 14px}.stat{background:white;border:1px solid var(--line);border-radius:8px;padding:9px;text-align:center;font-size:12px}.stat b{display:block;font-size:22px}.task{border-top:1px solid var(--line);padding:10px 0}.progressbar{height:7px;background:#e8eef5;border-radius:8px;overflow:hidden;margin:6px 0}.progressbar div{height:100%;background:#176b3a}.remaining{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;margin:5px 0}.taskdone{opacity:.75}.taskdone strong{text-decoration:line-through}.mini-btn{cursor:pointer}.btn:disabled{opacity:.5}.sub{font-size:12px;color:var(--muted)}.toolbar{grid-template-columns:1fr 1fr}.toolbar .search{grid-column:1/-1} </style>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
   <main class="app">
     <header>
-      <h1>インターンES管理</h1>
+      <h1>就活タスク管理</h1>
       <div class="count" id="count">0件</div>
     </header>
 
+    <section class="form" aria-label="Googleカレンダー連携">
+      <strong>Googleカレンダー連携</strong>
+      <div id="googleState" role="status" style="font-size:13px;color:var(--muted)">未接続</div>
+      <div class="actions">
+        <button class="btn" type="button" id="googleConnect">Googleと連携</button>
+        <button class="btn secondary" type="button" id="googleSync" disabled>すべて同期</button>
+      </div>
+      <small>専用カレンダー「ES締切管理」に会社名・タスク種類・締切のみ登録します。マイページID・URL・メモは送信しません。</small>
+    </section>
+    <section id="stats" class="stats"></section>
     <section class="toolbar" aria-label="検索と並び替え">
       <input class="search" id="search" type="search" placeholder="会社名で検索">
       <select class="control" id="sort">
@@ -303,26 +314,27 @@
         <option value="status">状態順</option>
         <option value="company">会社名順</option>
       </select>
+      <select class="control" id="filter"><option value="all">全タスク</option><option value="open">未完了</option><option value="done">完了</option></select>
     </section>
 
     <form class="form" id="entryForm">
-      <input type="hidden" id="editingId">
+      <strong id="formTitle">企業・タスクの登録</strong><input type="hidden" id="editingId"><input type="hidden" id="taskId">
       <div class="grid">
         <div class="field">
           <label for="company">会社名</label>
           <input id="company" required autocomplete="organization" placeholder="例：株式会社〇〇">
         </div>
         <div class="field">
-          <label for="deadline">締め切り</label>
-          <input id="deadline" type="date">
+          <label for="deadline">締切日（必須）</label><input id="deadline" type="date" required>
+        </div><div class="field"><label for="kind">タスクの種類（必須）</label><select id="kind"><option>ES</option><option>Webテスト</option><option>適性検査</option><option>面接</option><option>動画選考</option><option>説明会</option><option>その他</option></select></div><div class="field"><label for="time">締切時刻（日本時間・任意）</label><input id="time" type="time"><small>未指定は23:59として計算</small>
         </div>
         <div class="field full">
           <label for="url">マイページURL</label>
           <input id="url" type="url" inputmode="url" placeholder="https://">
         </div>
         <div class="field">
-          <label for="password">パスワード</label>
-          <input id="password" type="text" autocomplete="off">
+          <label for="mypageId">マイページID（任意）</label>
+          <input id="mypageId" type="text" autocomplete="off">
         </div>
         <div class="field">
           <label for="status">状態</label>
@@ -333,7 +345,7 @@
             <option>Webテ待ち</option>
             <option>結果待ち</option>
             <option>通過</option>
-            <option>落選</option>
+            <option>落選</option><option>内定</option><option>辞退</option>
           </select>
         </div>
         <div class="field full">
@@ -341,220 +353,143 @@
           <textarea id="memo" placeholder="ES設問、次にやることなど"></textarea>
         </div>
       </div>
+      <label><input type="checkbox" id="done"> タスク完了</label>
       <div class="actions">
         <button class="btn" type="submit" id="saveBtn">保存</button>
         <button class="btn secondary" type="button" id="clearBtn">クリア</button>
       </div>
     </form>
 
-    <section class="list" id="list" aria-live="polite"></section>
+    <section class="list" id="list"></section><section class="form" style="margin-top:14px"><strong>データ管理</strong><small>この端末のブラウザに保存。旧パスワードはIDへ移行しません。</small><button type="button" class="btn ghost" id="backup">バックアップを保存</button></section>
   </main>
 
   <script>
-    const STORAGE_KEY = "intern-es-mobile-tracker-v1";
-    const statuses = ["未着手", "ES作成中", "提出済", "Webテ待ち", "結果待ち", "通過", "落選"];
-    const form = document.querySelector("#entryForm");
-    const list = document.querySelector("#list");
-    const count = document.querySelector("#count");
-    const search = document.querySelector("#search");
-    const sort = document.querySelector("#sort");
-    const fields = {
-      editingId: document.querySelector("#editingId"),
-      company: document.querySelector("#company"),
-      url: document.querySelector("#url"),
-      password: document.querySelector("#password"),
-      status: document.querySelector("#status"),
-      deadline: document.querySelector("#deadline"),
-      memo: document.querySelector("#memo"),
-    };
-
-    let entries = loadEntries();
-    render();
-
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const data = {
-        id: fields.editingId.value || createId(),
-        company: fields.company.value.trim(),
-        url: fields.url.value.trim(),
-        password: fields.password.value,
-        status: fields.status.value,
-        deadline: fields.deadline.value,
-        memo: fields.memo.value.trim(),
-      };
-      const index = entries.findIndex((entry) => entry.id === data.id);
-      if (index >= 0) entries[index] = data;
-      else entries.push(data);
-      saveEntries();
-      resetForm();
-      render();
-    });
-
-    document.querySelector("#clearBtn").addEventListener("click", resetForm);
-    search.addEventListener("input", render);
-    sort.addEventListener("change", render);
-
-    function loadEntries() {
+const STORAGE_KEY='intern-es-mobile-tracker-v1', NEW_KEY='intern-es-mobile-tracker-v2';
+const $=id=>document.getElementById(id), statuses=['未着手','ES作成中','提出済','Webテ待ち','結果待ち','通過','落選','内定','辞退'];
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>crypto.randomUUID();
+function load(){try{const n=localStorage.getItem(NEW_KEY);if(n){const a=JSON.parse(n);if(Array.isArray(a))return a;}const old=JSON.parse(localStorage.getItem(STORAGE_KEY)||'[]');return old.map(e=>({id:e.id,company:e.company,url:e.url||'',mypageId:'',status:e.status||'未着手',memo:e.memo||'',tasks:[{id:e.id,kind:'ES',deadline:e.deadline||'',time:'',done:['提出済','通過'].includes(e.status)}]}));}catch{return [];}}
+let companies=load();
+function persist(){localStorage.setItem(NEW_KEY,JSON.stringify(companies));}
+function safeUrl(v){try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)?u.href:'';}catch{return '';}}
+function due(t){return t.deadline?Date.parse(t.deadline+'T'+(t.time||'23:59')+':00+09:00'):Infinity;}
+function remaining(t,now=Date.now()){if(t.done)return ['完了','#176b3a'];if(!t.deadline)return ['締切未設定','#667085'];let ms=due(t)-now;if(ms<=0)return ['期限切れ','#991b1b'];let s=Math.ceil(ms/1000),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return [d?'あと'+d+'日 '+h+'時間 '+m+'分':'あと '+[h,m,s%60].map(x=>String(x).padStart(2,'0')).join(':'),ms<=86400000?'#dc2626':ms<345600000?'#b45309':ms<604800000?'#92700c':'#2563eb'];}
+function refreshClock(){const now=Date.now(),tasks=companies.flatMap(c=>c.tasks),map=new Map(tasks.map(t=>[t.id,t]));document.querySelectorAll('[data-clock]').forEach(el=>{const t=map.get(el.dataset.clock);if(t){const [label,color]=remaining(t,now);el.textContent=label;el.style.color=color;}});const open=tasks.filter(t=>!t.done),today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));const stats=[['登録企業',companies.length+'社'],['未完了',open.length+'件'],['本日締切',open.filter(t=>t.deadline===today).length+'件'],['完了率',tasks.length?Math.round((tasks.length-open.length)/tasks.length*100)+'%':'0%']];$('stats').innerHTML=stats.map(([k,v])=>`<div class="stat">${k}<b>${v}</b></div>`).join('');}
+function render(){const q=$('search').value.trim().toLowerCase(),f=$('filter').value;const rows=companies.map(c=>({...c,shown:c.tasks.filter(t=>(f==='all'||(f==='done')===t.done)&&(!q||c.company.toLowerCase().includes(q)||t.kind.toLowerCase().includes(q)))})).filter(c=>c.shown.length);const earliest=c=>Math.min(...c.shown.filter(t=>!t.done).map(due));rows.sort((a,b)=>$('sort').value==='company'?a.company.localeCompare(b.company,'ja'):$('sort').value==='status'?statuses.indexOf(a.status)-statuses.indexOf(b.status):earliest(a)-earliest(b));$('count').textContent=companies.length+'社';$('list').innerHTML=rows.map(c=>{const n=c.tasks.filter(t=>t.done).length,p=c.tasks.length?Math.round(n/c.tasks.length*100):0;return `<article class="card"><div class="card-top"><div class="company">${esc(c.company)}</div><span class="badge">${esc(c.status)}</span></div><div class="sub" style="margin-top:8px">タスク完了 ${n}/${c.tasks.length}（${p}%）</div><div class="progressbar"><div style="width:${p}%"></div></div><div class="meta">${safeUrl(c.url)?`<div><a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener">マイページを開く</a></div>`:''}${c.mypageId?`<div>マイページID：${esc(c.mypageId)} <button class="mini-btn" data-action="copy" data-c="${esc(c.id)}">コピー</button></div>`:''}${c.memo?`<div>メモ：${esc(c.memo)}</div>`:''}</div>${c.shown.sort((a,b)=>Number(a.done)-Number(b.done)||due(a)-due(b)).map(t=>`<div class="task ${t.done?'taskdone':''}"><label style="font-size:15px;color:var(--ink)"><input type="checkbox" data-action="check" data-c="${esc(c.id)}" data-t="${esc(t.id)}" ${t.done?'checked':''}> <strong>${esc(t.kind)}</strong></label><div class="sub">${esc(t.deadline||'締切未設定')} ${t.deadline?esc(t.time||'23:59（時刻未指定）'):''}</div><div class="remaining" data-clock="${esc(t.id)}"></div><div class="actions"><button class="mini-btn" data-action="edit" data-c="${esc(c.id)}" data-t="${esc(t.id)}">編集</button><button class="mini-btn" data-action="delete" data-c="${esc(c.id)}" data-t="${esc(t.id)}">削除</button></div></div>`).join('')}<button class="btn ghost" style="width:100%" data-action="add" data-c="${esc(c.id)}">＋ この企業にタスク追加</button></article>`;}).join('')||'<div class="empty">タスクがありません。</div>';refreshClock();}
+function reset(){ $('entryForm').reset();$('editingId').value='';$('taskId').value='';$('formTitle').textContent='企業・タスクの登録';$('saveBtn').textContent='保存';}
+function fill(c,t){reset();$('editingId').value=c.id;$('company').value=c.company;for(const k of ['url','memo','status','mypageId'])$(k).value=c[k]||'';if(t){$('taskId').value=t.id;for(const k of ['kind','deadline','time'])$(k).value=t[k]||'';$('done').checked=t.done;}$('formTitle').textContent=t?'タスク・企業情報を編集':'既存企業にタスク追加';$('saveBtn').textContent=t?'更新':'保存';$('entryForm').scrollIntoView({behavior:'smooth'});}
+// Selecting a known company preloads the shared metadata without clearing the entered task.
+$('company').addEventListener('change',()=>{if($('editingId').value)return;const c=companies.find(c=>c.company===$('company').value.trim());if(c){$('editingId').value=c.id;for(const k of ['url','memo','status','mypageId'])$(k).value=c[k]||'';}});
+$('entryForm').addEventListener('submit',e=>{e.preventDefault();let name=$('company').value.trim();if(!name)return;let c=companies.find(c=>c.id===$('editingId').value)||companies.find(c=>c.company===name);if(!c){c={id:uid(),company:name,tasks:[]};companies.push(c);}c.company=name;for(const k of ['url','memo','status','mypageId'])c[k]=$(k).value.trim();let t={id:$('taskId').value||uid(),kind:$('kind').value,deadline:$('deadline').value,time:$('time').value,done:$('done').checked};const i=c.tasks.findIndex(x=>x.id===t.id);if(i<0)c.tasks.push(t);else c.tasks[i]=t;persist();reset();render();requestSync();});
+$('clearBtn').onclick=reset;for(const k of ['search','sort','filter'])$(k).addEventListener(k==='search'?'input':'change',render);
+$('list').addEventListener('change',e=>{const b=e.target;if(b.dataset.action!=='check')return;const t=companies.find(c=>c.id===b.dataset.c)?.tasks.find(t=>t.id===b.dataset.t);if(t){t.done=b.checked;persist();render();requestSync();}});
+$('list').addEventListener('click',async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const c=companies.find(c=>c.id===b.dataset.c);if(!c)return;const t=c.tasks.find(t=>t.id===b.dataset.t);if(b.dataset.action==='copy'){try{await navigator.clipboard.writeText(c.mypageId);b.textContent='コピー済';}catch{alert('コピーできませんでした');}}if(b.dataset.action==='add')fill(c);if(b.dataset.action==='edit'&&t)fill(c,t);if(b.dataset.action==='delete'&&t&&confirm('このタスクを削除しますか？ 最後のタスクの場合は企業情報も削除されます。')){markRemoved(t.id);c.tasks=c.tasks.filter(x=>x.id!==t.id);if(!c.tasks.length)companies=companies.filter(x=>x.id!==c.id);persist();reset();render();requestSync();}});
+$('backup').onclick=()=>{const a=document.createElement('a');const u=URL.createObjectURL(new Blob([JSON.stringify(companies,null,2)],{type:'application/json'}));a.href=u;a.download='job-tracker-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
+    // Google Calendar: scoped access to calendars created by this application.
+    const CLIENT_ID = "927259092299-7sq0746kj8aqih552um3kt7j6ujnc62r.apps.googleusercontent.com";
+    const SCOPE = "https://www.googleapis.com/auth/calendar.app.created";
+    const API = "https://www.googleapis.com/calendar/v3";
+    const MARKER = "intern-es-tracker2-v1";
+    const googleState = document.querySelector("#googleState");
+    const googleConnect = document.querySelector("#googleConnect");
+    const googleSync = document.querySelector("#googleSync");
+    let token = null, expiresAt = 0, calendarId = null, busy = false, pending = false, generation = 0;
+    function connected() { return !!token && Date.now() < expiresAt; }
+    function showState(message) {
+      googleState.textContent = message;
+      googleConnect.textContent = connected() ? "連携解除" : "Googleと連携";
+      googleSync.disabled = !connected() || busy;
+    }
+    async function api(path, method = "GET", body) {
+      if (!connected()) throw new Error("再連携してください");
+      const current = generation;
+      const response = await fetch(API + path, {method, headers: {Authorization: "Bearer " + token, ...(body ? {"Content-Type":"application/json"} : {})}, ...(body ? {body:JSON.stringify(body)} : {})});
+      if (current !== generation) throw new Error("連携が変更されました");
+      if (response.status === 401) { token = null; calendarId = null; throw new Error("認証の有効期限が切れました。再連携してください"); }
+      if (!response.ok) { const e = new Error("Google API エラー (" + response.status + ")"); e.status = response.status; throw e; }
+      return response.status === 204 ? null : response.json();
+    }
+    // A deterministic calendar event ID avoids duplicate inserts even after uncertain network errors.
+    async function eventId(id) {
+      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(MARKER + ":" + id));
+      return "es" + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,"0")).join("");
+    }
+    function nextDate(date) {
+      const d = new Date(date + "T00:00:00Z"); d.setUTCDate(d.getUTCDate()+1); return d.toISOString().slice(0,10);
+    }
+    async function allPages(path) {
+      let out = [], page;
+      do { const result = await api(path + (page ? (path.includes("?") ? "&" : "?") + "pageToken=" + encodeURIComponent(page) : "")); out.push(...(result.items || [])); page = result.nextPageToken; } while (page);
+      return out;
+    }
+    async function ensureCalendar() {
+      if (calendarId) return calendarId;
+      const cached=localStorage.getItem(STORAGE_KEY+"-calendar-id");
+      if(cached){try{const c=await api("/calendars/"+encodeURIComponent(cached));if(c.description===MARKER)return calendarId=c.id;}catch(e){if(![403,404,410].includes(e.status))throw e;}}
+      let calendars=[];try{calendars=await allPages("/users/me/calendarList?maxResults=250");}catch(e){if(e.status!==403)throw e;}
+      const found = calendars.find(c => c.description === MARKER && c.accessRole === "owner");
+      if (found) {localStorage.setItem(STORAGE_KEY+"-calendar-id",found.id);return calendarId = found.id;}
+      const created = await api("/calendars", "POST", {summary:"ES締切管理", description:MARKER, timeZone:"Asia/Tokyo"});
+      localStorage.setItem(STORAGE_KEY+"-calendar-id",created.id);return calendarId = created.id;
+    }
+    async function syncAll() {
+      if (!connected()) { showState("未接続・変更は端末に保存済み。再連携すると同期します。"); return; }
+      pending = true;
+      if (busy) return;
+      busy = true;
+      const current = generation;
       try {
-        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-        if (Array.isArray(saved)) return saved;
-      } catch (error) {
+        while (pending && current === generation) {
+          pending = false; showState("同期中…");
+          const snapshot = companies.flatMap(c=>c.tasks.filter(t=>t.deadline).map(t=>({...t,company:c.company})));
+          const base = "/calendars/" + encodeURIComponent(await ensureCalendar()) + "/events";
+          const desired = new Map();
+          for (const e of snapshot) desired.set(await eventId(e.id), {summary:(e.done?"【完了】":"【締切】")+e.company+" "+e.kind, start:{dateTime:e.deadline+"T"+(e.time||"23:59")+":00+09:00",timeZone:"Asia/Tokyo"}, end:{dateTime:new Date(due(e)+60000).toISOString(),timeZone:"Asia/Tokyo"}, reminders:{useDefault:false,overrides:e.done?[]:[{method:"popup",minutes:1440},{method:"popup",minutes:60}]}, extendedProperties:{private:{esTracker:MARKER}}});
+          const existing = await allPages(base + "?maxResults=2500&privateExtendedProperty=" + encodeURIComponent("esTracker="+MARKER));
+          const byId = new Map(existing.map(e=>[e.id,e]));
+          // Delete only events explicitly removed on this device, never other devices' entries.
+          const removed = JSON.parse(localStorage.getItem(STORAGE_KEY+"-calendar-removed") || "[]");
+          for (const id of removed) {
+            const eid = await eventId(id);
+            if (!desired.has(eid) && byId.has(eid)) {
+              try { await api(base+"/"+eid,"DELETE"); } catch(e) { if (![404,410].includes(e.status)) throw e; }
+            }
+          }
+          for (const [id, body] of desired) {
+            const old = byId.get(id);
+            if (old && old.summary === body.summary && Date.parse(old.start?.dateTime) === Date.parse(body.start.dateTime) && JSON.stringify(old.reminders?.overrides||[])===JSON.stringify(body.reminders.overrides)) continue;
+            if (old) await api(base+"/"+id,"PUT",body);
+            else {
+              try { await api(base,"POST",{id,...body}); }
+              catch(e) { if (e.status !== 409) throw e; const prior=await api(base+"/"+id); if(prior.extendedProperties?.private?.esTracker !== MARKER) throw e; await api(base+"/"+id,"PUT",body); }
+            }
+          }
+          showState("同期完了："+desired.size+"件（"+new Date().toLocaleTimeString("ja-JP")+"）");
+        }
+      } catch(e) { showState("同期できませんでした："+e.message+"。端末のデータは保持されています。"); }
+      finally { busy = false; googleSync.disabled = !connected(); }
+    }
+    function markRemoved(id) {
+      const key = STORAGE_KEY+"-calendar-removed";
+      const ids = JSON.parse(localStorage.getItem(key)||"[]");
+      if (!ids.includes(id)) localStorage.setItem(key, JSON.stringify([...ids,id]));
+    }
+    function requestSync() { if (connected()) void syncAll(); else showState("未接続・変更は端末に保存済み"); }
+    googleSync.addEventListener("click", syncAll);
+    googleConnect.addEventListener("click", () => {
+      if (busy) return;
+      if (connected()) {
+        const old = token; generation++; token=null; calendarId=null; expiresAt=0;
+        google.accounts.oauth2.revoke(old,()=>{}); showState("連携解除済み（登録済み予定は残ります）"); return;
       }
-      return [];
-    }
-
-    function saveEntries() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
-    }
-
-    function createId() {
-      if (window.crypto && typeof window.crypto.randomUUID === "function") {
-        return window.crypto.randomUUID();
-      }
-      return `entry-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    }
-
-    function resetForm() {
-      form.reset();
-      fields.editingId.value = "";
-      fields.status.value = "未着手";
-      document.querySelector("#saveBtn").textContent = "保存";
-    }
-
-    function sortedEntries() {
-      const query = search.value.trim().toLowerCase();
-      const filtered = entries.filter((entry) => entry.company.toLowerCase().includes(query));
-      return filtered.sort((a, b) => {
-        if (sort.value === "company") return a.company.localeCompare(b.company, "ja");
-        if (sort.value === "status") return statuses.indexOf(a.status) - statuses.indexOf(b.status);
-        return deadlineValue(a.deadline) - deadlineValue(b.deadline);
-      });
-    }
-
-    function deadlineValue(value) {
-      return value ? new Date(value + "T00:00:00").getTime() : Number.MAX_SAFE_INTEGER;
-    }
-
-    function daysUntil(value) {
-      if (!value) return null;
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const due = new Date(value + "T00:00:00");
-      return Math.round((due - today) / 86400000);
-    }
-
-    function deadlineLabel(value) {
-      const days = daysUntil(value);
-      if (days === null) return "未入力";
-      if (days < 0) return `${value}（期限切れ）`;
-      if (days === 0) return `${value}（今日）`;
-      if (days <= 3) return `${value}（あと${days}日）`;
-      return value;
-    }
-
-    function badgeClass(status) {
-      if (status === "未着手") return "todo";
-      if (status === "ES作成中" || status === "Webテ待ち" || status === "結果待ち") return "progress";
-      if (status === "提出済" || status === "通過") return "done";
-      return "";
-    }
-
-    function cardClass(entry) {
-      const days = daysUntil(entry.deadline);
-      if (entry.status === "提出済" || entry.status === "通過") return "done";
-      if (days !== null && days < 0) return "overdue";
-      if (days !== null && days <= 3) return "soon";
-      return "";
-    }
-
-    function escapeHtml(value) {
-      return String(value || "").replace(/[&<>"']/g, (char) => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        "\"": "&quot;",
-        "'": "&#39;",
-      }[char]));
-    }
-
-    function safeUrl(value) {
-      if (!value) return "";
-      try {
-        const url = new URL(value);
-        if (url.protocol === "http:" || url.protocol === "https:") return url.href;
-      } catch (error) {
-      }
-      return "";
-    }
-
-    function render() {
-      const rows = sortedEntries();
-      count.textContent = `${entries.length}件`;
-      if (!rows.length) {
-        list.innerHTML = `<div class="empty">会社を追加すると、ここに締切順で表示されます。</div>`;
-        return;
-      }
-      list.innerHTML = rows.map((entry) => {
-        const url = safeUrl(entry.url);
-        const password = entry.password ? "••••••••" : "未入力";
-        return `
-          <article class="card ${cardClass(entry)}">
-            <div class="card-top">
-              <div class="company">${escapeHtml(entry.company)}</div>
-              <div class="badge ${badgeClass(entry.status)}">${escapeHtml(entry.status)}</div>
-            </div>
-            <div class="meta">
-              <div class="meta-row"><div>締め切り</div><div class="value">${escapeHtml(deadlineLabel(entry.deadline))}</div></div>
-              <div class="meta-row"><div>URL</div><div class="value">${url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">マイページを開く</a>` : "未入力"}</div></div>
-              <div class="meta-row"><div>パスワード</div><div class="value password-line"><span data-password="${escapeHtml(entry.password)}">${escapeHtml(password)}</span><button class="mini-btn" type="button" data-action="toggle" data-id="${entry.id}" aria-label="パスワード表示">表示</button></div></div>
-              ${entry.memo ? `<div class="meta-row"><div>メモ</div><div class="value">${escapeHtml(entry.memo)}</div></div>` : ""}
-            </div>
-            <div class="card-actions">
-              <button class="btn ghost" type="button" data-action="edit" data-id="${entry.id}">編集</button>
-              <button class="btn secondary" type="button" data-action="delete" data-id="${entry.id}">削除</button>
-            </div>
-          </article>
-        `;
-      }).join("");
-    }
-
-    list.addEventListener("click", (event) => {
-      const button = event.target.closest("button[data-action]");
-      if (!button) return;
-      const entry = entries.find((item) => item.id === button.dataset.id);
-      if (!entry) return;
-      if (button.dataset.action === "edit") editEntry(entry);
-      if (button.dataset.action === "delete") deleteEntry(entry.id);
-      if (button.dataset.action === "toggle") togglePassword(button);
+      if (!window.google?.accounts?.oauth2) { showState("Google認証を読み込めません。ページを再読み込みしてください。"); return; }
+      const client = google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID, scope:SCOPE, callback: response => {
+        if (response.error || !google.accounts.oauth2.hasGrantedAllScopes(response,SCOPE)) { showState("必要な権限を取得できませんでした"); return; }
+        generation++; token=response.access_token; expiresAt=Date.now()+Number(response.expires_in)*1000-30000; calendarId=null; showState("連携済み"); void syncAll();
+      }, error_callback:()=>showState("認証が中断されました。もう一度お試しください。")});
+      client.requestAccessToken({prompt:""});
     });
-
-    function editEntry(entry) {
-      fields.editingId.value = entry.id;
-      fields.company.value = entry.company;
-      fields.url.value = entry.url;
-      fields.password.value = entry.password;
-      fields.status.value = entry.status;
-      fields.deadline.value = entry.deadline;
-      fields.memo.value = entry.memo || "";
-      document.querySelector("#saveBtn").textContent = "更新";
-      fields.company.focus();
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-
-    function deleteEntry(id) {
-      if (!confirm("この会社を削除しますか？")) return;
-      entries = entries.filter((entry) => entry.id !== id);
-      saveEntries();
-      render();
-    }
-
-    function togglePassword(button) {
-      const span = button.previousElementSibling;
-      const shown = span.textContent === span.dataset.password;
-      span.textContent = shown ? "••••••••" : (span.dataset.password || "未入力");
-      button.textContent = shown ? "表示" : "隠す";
-      button.setAttribute("aria-label", shown ? "パスワード表示" : "パスワード非表示");
-    }
+    render(); setInterval(refreshClock,1000);
   </script>
 </body>
 </html>
